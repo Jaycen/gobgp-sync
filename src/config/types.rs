@@ -32,6 +32,7 @@ pub struct ConfigFile {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct GlobalConfig {
+    pub mode: Option<String>,
     pub ip_version: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_string_list")]
     pub country_code: Option<String>,
@@ -103,6 +104,45 @@ pub struct Settings {
     pub dns_servers: Vec<String>,
     pub snapshot_dns_file: String,
     pub geo_urls: HashMap<String, String>,
+    pub sync_mode: SyncMode,
+}
+
+/// 同步模式：geo 只跑国家前缀同步，dns 只跑域名解析同步，dns+geo 两者并行
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncMode {
+    Geo,
+    Dns,
+    Both,
+}
+
+impl SyncMode {
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_uppercase().as_str() {
+            "GEO" => SyncMode::Geo,
+            "DNS" => SyncMode::Dns,
+            "BOTH" => SyncMode::Both,
+            _ => {
+                log::warn!("invalid mode: {}, using dns+geo", s);
+                SyncMode::Both
+            }
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SyncMode::Geo => "geo",
+            SyncMode::Dns => "dns",
+            SyncMode::Both => "both",
+        }
+    }
+
+    pub fn runs_geo(&self) -> bool {
+        matches!(self, SyncMode::Geo | SyncMode::Both)
+    }
+
+    pub fn runs_dns(&self) -> bool {
+        matches!(self, SyncMode::Dns | SyncMode::Both)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

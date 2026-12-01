@@ -26,8 +26,11 @@ async fn main() -> anyhow::Result<()> {
     Logger::setup(&settings)?;
 
     log::info!("started");
+    log::info!("mode: {}", settings.sync_mode.as_str());
     log::info!("country_code: {}", settings.country_code);
-    if settings.should_filter_cn() {
+    if !settings.sync_mode.runs_geo() {
+        log::info!("country_mode: disabled (dns only)");
+    } else if settings.should_filter_cn() {
         log::info!("country_mode: exclude CN");
     } else if settings.is_all() {
         log::info!("country_mode: all countries");
@@ -35,23 +38,27 @@ async fn main() -> anyhow::Result<()> {
         log::info!("country_mode: keep {}", settings.country_code);
     }
     log::info!("ip_version: {:?}", settings.ip_version);
-    log::info!(
-        "sync_time: {} ({})",
-        settings.sync_time,
-        settings.sync_schedule.describe()
-    );
-    log::info!(
-        "dns: domains_file={} interval={} grace={} servers={} ({})",
-        settings.domains_file,
-        settings.dns_interval,
-        settings.dns_grace,
-        settings.dns_servers.join(","),
-        if std::path::Path::new(&settings.domains_file).is_file() {
-            "present"
-        } else {
-            "missing, DNS sync idle until file appears"
-        }
-    );
+    if settings.sync_mode.runs_geo() {
+        log::info!(
+            "sync_time: {} ({})",
+            settings.sync_time,
+            settings.sync_schedule.describe()
+        );
+    }
+    if settings.sync_mode.runs_dns() {
+        log::info!(
+            "dns: domains_file={} interval={} grace={} servers={} ({})",
+            settings.domains_file,
+            settings.dns_interval,
+            settings.dns_grace,
+            settings.dns_servers.join(","),
+            if std::path::Path::new(&settings.domains_file).is_file() {
+                "present"
+            } else {
+                "missing, DNS sync idle until file appears"
+            }
+        );
+    }
     log::info!("gobgp_api: {}", settings.gobgp_api_addr());
     log::info!(
         "nexthop: ipv4={} ipv6={}",
@@ -86,8 +93,29 @@ async fn main() -> anyhow::Result<()> {
         return Err(e);
     }
 
-    let dns_scheduler = DnsScheduler::new(settings.clone())?;
-    let scheduler = RouteScheduler::new(settings);
+    let dns_scheduler = if settings.sync_mode.runs_dns() {
+        Some(DnsScheduler::new(settings.clone())?)
+    } else {
+        None
+    };
+    let scheduler = if settings.sync_mode.runs_geo() {
+        Some(RouteScheduler::new(settings))
+    } else {
+        None
+    };
+
+    let geo_fut = async {
+        match scheduler {
+            Some(s) => s.run().await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    let dns_fut = async {
+        match dns_scheduler {
+            Some(s) => s.run().await,
+            None => std::future::pending::<()>().await,
+        }
+    };
 
     // 同时监听 Ctrl+C 与 SIGTERM，便于 systemd stop 时停掉子进程
     #[cfg(unix)]
@@ -108,10 +136,10 @@ async fn main() -> anyhow::Result<()> {
     };
 
     tokio::select! {
-        _ = scheduler.run() => {
+        _ = geo_fut => {
             log::warn!("scheduler returned unexpectedly");
         }
-        _ = dns_scheduler.run() => {
+        _ = dns_fut => {
             log::warn!("dns scheduler returned unexpectedly");
         }
         _ = gobgpd.wait_unexpected_exit() => {}

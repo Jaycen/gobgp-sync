@@ -1,5 +1,8 @@
 # 全局：国家同步范围、周期、日志
 [global]
+    # 同步模式: dns（纯 DNS）、geo（纯 GEO）、both（两者同时运行，默认）
+    mode = "both"
+
     # IP协议版本: ipv4, ipv6, dual (默认: dual)
     ip_version = "dual"
 

@@ -41,6 +41,13 @@ pub struct CliArgs {
     pub config: Option<PathBuf>,
 
     #[arg(
+        short = 'm',
+        long = "mode",
+        help = "Sync mode: dns, geo, both (default: both). dns mode runs DNS only"
+    )]
+    pub mode: Option<String>,
+
+    #[arg(
         short = 'i',
         long = "ip-version",
         help = "IP version: ipv4, ipv6, dual (default: dual)"

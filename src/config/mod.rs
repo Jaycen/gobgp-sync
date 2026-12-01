@@ -10,7 +10,7 @@ mod types;
 
 pub use cli::{Cli, CliArgs, Commands, InstallArgs};
 pub use schedule::SyncSchedule;
-pub use types::{ConfigFile, IpVersion, Settings};
+pub use types::{ConfigFile, IpVersion, Settings, SyncMode};
 
 impl Settings {
     // CLI > 配置文件 > 代码默认值
@@ -41,6 +41,7 @@ impl Settings {
             snapshot_ipv6_file: String::new(),
             snapshot_dns_file: String::new(),
             geo_urls: Self::default_geo_urls(),
+            sync_mode: SyncMode::Both,
         };
 
         let config_path = args
@@ -56,6 +57,9 @@ impl Settings {
             }
             let cfg_file: ConfigFile = toml::from_str(&content)?;
             if let Some(g) = cfg_file.global {
+                if let Some(v) = Self::nonempty(g.mode) {
+                    config.sync_mode = SyncMode::from_str(&v);
+                }
                 if let Some(v) = Self::nonempty(g.ip_version) {
                     config.ip_version = IpVersion::from_str(&v);
                 }
@@ -129,6 +133,9 @@ impl Settings {
             log::warn!("config file not found: {}", config_path.display());
         }
 
+        if let Some(v) = Self::nonempty_str(args.mode.as_deref()) {
+            config.sync_mode = SyncMode::from_str(&v);
+        }
         if let Some(v) = Self::nonempty_str(args.ip_version.as_deref()) {
             config.ip_version = IpVersion::from_str(&v);
         }
@@ -211,6 +218,11 @@ impl Settings {
         config.validate_community_asn();
         config.validate_next_hops();
         config.validate_gobgpd_config()?;
+
+        // dns 模式不跑 geo 链路：清空默认 geo URL，避免误下载
+        if !config.sync_mode.runs_geo() {
+            config.geo_urls.clear();
+        }
 
         let snap = Path::new(&config.snapshot_dir);
         config.snapshot_ipv4_file = snap
@@ -573,5 +585,85 @@ impl Settings {
                 .to_string(),
         );
         map
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(config_path: &str, mode: Option<&str>) -> CliArgs {
+        CliArgs {
+            config: Some(std::path::PathBuf::from(config_path)),
+            mode: mode.map(str::to_string),
+            ip_version: None,
+            country_code: None,
+            sync_time: None,
+            gobgpd_config: Some(std::path::PathBuf::from("config/gobgpd.conf")),
+            gobgp_api_host: None,
+            gobgp_api_port: None,
+            gobgp_nexthop_ipv4: None,
+            gobgp_nexthop_ipv6: None,
+            community_nexthop_ipv4: Vec::new(),
+            community_nexthop_ipv6: Vec::new(),
+            log_file: None,
+            snapshot_dir: None,
+            community_asn: None,
+            geo_url_ipv4: None,
+            geo_url_ipv6: None,
+            concurrency: None,
+            domains_file: None,
+            dns_interval: None,
+            dns_grace: None,
+            dns_servers: None,
+        }
+    }
+
+    #[test]
+    fn dns_config_file_only_enables_dns_mode() {
+        let dir = std::env::temp_dir().join(format!("gobgp-sync-mode-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.toml");
+        std::fs::write(
+            &config_path,
+            "[global]\nmode = \"dns\"\n[dns]\n    domains_file = \"config/domains.txt\"\n",
+        )
+        .unwrap();
+
+        let settings = Settings::from_args(args(config_path.to_str().unwrap(), None)).unwrap();
+        assert_eq!(settings.sync_mode, SyncMode::Dns);
+        assert!(settings.geo_urls.is_empty());
+        // 未配置项均有合法默认值，校验不会失败
+        assert_eq!(settings.ip_version, IpVersion::Dual);
+        assert_eq!(settings.country_code, "CN");
+        assert_eq!(settings.sync_time, "02:00");
+        assert_eq!(settings.community_asn, "3166");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cli_mode_overrides_config_file() {
+        let settings = Settings::from_args(args("config/config.toml", Some("dns"))).unwrap();
+        assert_eq!(settings.sync_mode, SyncMode::Dns);
+        assert!(settings.geo_urls.is_empty());
+    }
+
+    #[test]
+    fn dns_geo_mode_runs_both() {
+        let dir = std::env::temp_dir().join(format!(
+            "gobgp-sync-default-mode-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.toml");
+        std::fs::write(&config_path, "[global]\nmode = \"both\"\n[dns]\n").unwrap();
+
+        let settings = Settings::from_args(args(config_path.to_str().unwrap(), None)).unwrap();
+        assert_eq!(settings.sync_mode, SyncMode::Both);
+        assert_eq!(settings.sync_mode.as_str(), "both");
+        assert!(settings.sync_mode.runs_geo());
+        assert!(settings.sync_mode.runs_dns());
+        assert!(!settings.geo_urls.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

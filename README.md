@@ -34,32 +34,51 @@ sudo ./bin/gobgp-sync install
 
 ### 配置参数
 
-
-| 参数                          | 短参数  | 说明                                           | 默认值                |
-| --------------------------- | ---- | -------------------------------------------- | ------------------ |
-| `--ip-version`              | `-i` | IP 协议版本: `ipv4`, `ipv6`, `dual`              | `DUAL`             |
-| `--country`                 | `-C` | 国家代码，逗号分隔多个；`ALL` / `NONECN`             | `CN`               |
-| `--sync-time`               | `-s` | 同步周期，默认每天 `02:00`；如 `3d 02:00`、`1w Mon 02:00` | `02:00`            |
-| `--gobgpd-config`           |      | GoBGP 原生配置文件路径                              | `config/gobgpd.conf` |
-| `--gobgp-api-host`          |      | GoBGP gRPC API 地址                            | `127.0.0.1`        |
-| `--gobgp-api-port`          |      | GoBGP gRPC API 端口                            | `50051`            |
-| `--gobgp-nexthop-ipv4`      |      | 注入 IPv4 路由时传给 GoBGP 的下一跳                     | `0.0.0.0`          |
-| `--gobgp-nexthop-ipv6`      |      | 注入 IPv6 路由时传给 GoBGP 的下一跳                     | `::`               |
-| `--community-nexthop-ipv4`  |      | 按国家简写覆盖 IPv4 下一跳，格式 `CN=198.19.0.254`     |                    |
-| `--community-nexthop-ipv6`  |      | 按国家简写覆盖 IPv6 下一跳，格式 `CN=2001:db8::fe`     |                    |
-| `--community-asn`           |      | 团体字 ASN 半部，生成 `ASN:ISO3166数字码`            | `3166`             |
-| `--geo-url-ipv4`            |      | IPv4 国家 CIDR CSV 下载地址                        | user-country 默认 URL |
-| `--geo-url-ipv6`            |      | IPv6 国家 CIDR CSV 下载地址                        | user-country 默认 URL |
-| `--log-file`                | `-l` | 日志文件路径                                       | `logs/gobgp_sync.log` |
-| `--snapshot-dir`            | `-d` | 快照文件目录                                       | `snapshot`         |
-| `--concurrency`             |      | 并发添加/删除路由的任务数                                | `100`              |
-| `--domains-file`            |      | DNS 域名列表文件；不存在则不启 DNS 同步                  | `config/domains.txt` |
-| `--dns-interval`            |      | DNS 同步周期，如 `10m` / `30s` / `1h`                | `10m`              |
-| `--dns-servers`             |      | 上游递归 DNS，逗号分隔                               | `223.5.5.5,119.29.29.29` |
-| `--config`                  | `-c` | TOML 配置文件路径                                  | `config/config.toml` |
-
+| 参数                       | 短参数 | 说明                                                                | 默认值                   |
+| -------------------------- | ------ | ------------------------------------------------------------------- | ------------------------ |
+| `--mode`                   | `-m`   | 同步模式: `dns`, `geo`, `both`；`dns` 只跑 DNS 解析，不需要 `[geo]` | `both`                   |
+| `--ip-version`             | `-i`   | IP 协议版本: `ipv4`, `ipv6`, `dual`                                 | `DUAL`                   |
+| `--country`                | `-C`   | 国家代码，逗号分隔多个；`ALL` / `NONECN`                            | `CN`                     |
+| `--sync-time`              | `-s`   | 同步周期，默认每天 `02:00`；如 `3d 02:00`、`1w Mon 02:00`           | `02:00`                  |
+| `--gobgpd-config`          |        | GoBGP 原生配置文件路径                                              | `config/gobgpd.conf`     |
+| `--gobgp-api-host`         |        | GoBGP gRPC API 地址                                                 | `127.0.0.1`              |
+| `--gobgp-api-port`         |        | GoBGP gRPC API 端口                                                 | `50051`                  |
+| `--gobgp-nexthop-ipv4`     |        | 注入 IPv4 路由时传给 GoBGP 的下一跳                                 | `0.0.0.0`                |
+| `--gobgp-nexthop-ipv6`     |        | 注入 IPv6 路由时传给 GoBGP 的下一跳                                 | `::`                     |
+| `--community-nexthop-ipv4` |        | 按国家简写覆盖 IPv4 下一跳，格式 `CN=198.19.0.254`                  |                          |
+| `--community-nexthop-ipv6` |        | 按国家简写覆盖 IPv6 下一跳，格式 `CN=2001:db8::fe`                  |                          |
+| `--community-asn`          |        | 团体字 ASN 半部，生成 `ASN:ISO3166数字码`                           | `3166`                   |
+| `--geo-url-ipv4`           |        | IPv4 国家 CIDR CSV 下载地址                                         | user-country 默认 URL    |
+| `--geo-url-ipv6`           |        | IPv6 国家 CIDR CSV 下载地址                                         | user-country 默认 URL    |
+| `--log-file`               | `-l`   | 日志文件路径                                                        | `logs/gobgp_sync.log`    |
+| `--snapshot-dir`           | `-d`   | 快照文件目录                                                        | `snapshot`               |
+| `--concurrency`            |        | 并发添加/删除路由的任务数                                           | `100`                    |
+| `--domains-file`           |        | DNS 域名列表文件；不存在则不启 DNS 同步                             | `config/domains.txt`     |
+| `--dns-interval`           |        | DNS 同步周期，如 `10m` / `30s` / `1h`                               | `10m`                    |
+| `--dns-servers`            |        | 上游递归 DNS，逗号分隔                                              | `223.5.5.5,119.29.29.29` |
+| `--config`                 | `-c`   | TOML 配置文件路径                                                   | `config/config.toml`     |
 
 > **说明**：程序自带定时调度，首次启动立即执行一次，之后按 `--sync-time` 指定的周期自动同步，不需要额外配置 cron。
+
+### 仅 DNS 模式（不配置 geo）
+
+把 `[global].mode` 设为 `dns`，只解析域名并注入主机路由，不下载 geo CIDR；不需要配置 `[global]` 中国家/周期等 GEO 专属参数，也不需要 `[geo]`。此时 `config.toml` 最小示例：
+
+```toml
+[global]
+mode = "dns"
+
+[dns]
+domains_file = "config/domains.txt"
+interval = "10m"
+# grace = "6h"
+# servers = "223.5.5.5,119.29.29.29"
+
+[gobgp]
+config = "config/gobgpd.conf"
+```
+
+`[gobgp]` 仅用于连接 gobgpd API 和注入路由；BGP 会话本身仍写在 `gobgpd.conf`。`both` 同时运行 DNS 与国家前缀同步；`geo` 只跑国家前缀同步。模式字段放在 `[global].mode`。
 
 ### DNS → BGP
 
@@ -77,10 +96,11 @@ AS、邻居、AFI/SAFI、认证、策略等全部写在 `gobgpd.conf`（GoBGP �
 
 ### 配置分段
 
-TOML 使用四段：`[global]`（国家范围/周期/日志/团体字 ASN）、`[gobgp]`（注入 API/下一跳）、`[geo]`（CIDR CSV 下载地址）、`[dns]`（域名解析）。
+TOML 使用四段：`[global]`（运行模式及国家范围/周期/日志/团体字 ASN）、`[gobgp]`（注入 API/下一跳）、`[geo]`（CIDR CSV 下载地址）、`[dns]`（域名解析）。`dns` 模式下可省略 `[global]` 中 GEO 专属参数和整个 `[geo]` 段。
 
 ```toml
 [global]
+mode = "both"
 ip_version = "dual"
 country_code = "CN"
 sync_time = "02:00"
@@ -108,6 +128,8 @@ CN = "198.19.0.254"
 ```
 
 下一跳匹配优先级为：国家简写覆盖、默认下一跳。团体字格式为 `community_asn:ISO3166数字码`。快照文件存在且仍在周期内时，程序会查询 GoBGP Global RIB，只追加快照中存在但 GoBGP 中缺失的路由。
+
+`[global].mode = "dns"` 时无需配置 `[geo]`、`country_code`、`community_asn`、`sync_time` 等 GEO 专属字段；DNS 路由使用固定团体字 `65535:65535` 和 `[gobgp]` 中的默认下一跳。
 ---
 
 ## 安装为系统服务
