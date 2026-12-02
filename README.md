@@ -55,7 +55,11 @@ sudo ./bin/gobgp-sync install
 | `--concurrency`            |        | 并发添加/删除路由的任务数                                           | `100`                    |
 | `--domains-file`           |        | DNS 域名列表文件；不存在则不启 DNS 同步                             | `config/domains.txt`     |
 | `--dns-interval`           |        | DNS 同步周期，如 `10m` / `30s` / `1h`                               | `10m`                    |
+| `--dns-grace`              |        | DNS 旧地址保留多久再撤销，如 `6h` / `1d`                            | `6h`                     |
 | `--dns-servers`            |        | 上游递归 DNS，逗号分隔                                              | `223.5.5.5,119.29.29.29` |
+| `--dns-community`          |        | DNS 路由团体字                                                      | `65535:65535`            |
+| `--dns-nexthop-ipv4`       |        | DNS 路由独立 IPv4 下一跳                                            | `[gobgp] nexthop_ipv4`   |
+| `--dns-nexthop-ipv6`       |        | DNS 路由独立 IPv6 下一跳                                            | `[gobgp] nexthop_ipv6`   |
 | `--config`                 | `-c`   | TOML 配置文件路径                                                   | `config/config.toml`     |
 
 > **说明**：程序自带定时调度，首次启动立即执行一次，之后按 `--sync-time` 指定的周期自动同步，不需要额外配置 cron。
@@ -73,6 +77,9 @@ domains_file = "config/domains.txt"
 interval = "10m"
 # grace = "6h"
 # servers = "223.5.5.5,119.29.29.29"
+# community = "65535:65535"
+# nexthop_ipv4 = "198.19.0.254"
+# nexthop_ipv6 = "2001:db8::fe"
 
 [gobgp]
 config = "config/gobgpd.conf"
@@ -82,14 +89,17 @@ config = "config/gobgpd.conf"
 
 ### DNS → BGP
 
-可选能力：解析域名的 A/AAAA，将主机路由注入 GoBGP（团体字固定 `65535:65535`，下一跳用默认值）。与国家前缀同步独立运行。
+可选能力：解析域名的 A/AAAA，将主机路由注入 GoBGP。DNS 路由有独立的团体字和下一跳配置，未配置时团体字默认 `65535:65535`、下一跳回退到 `[gobgp] nexthop_ipv4/ipv6`。与国家前缀同步独立运行。
 
 - 域名列表：`[dns].domains_file`（默认 `config/domains.txt`），一行一个域名，`#` 注释
 - 文件不存在：不解析、不改 DNS 路由；进程其余功能照常
 - 文件存在但为空：按严格空结果撤掉此前 DNS 路由
 - 每轮重读域名文件，增删域名后无需重启
 - 上游 DNS：`[dns].servers`（默认 `223.5.5.5,119.29.29.29`），不用系统 stub，以拿到完整多 A 记录
-- 快照：`snapshot/snapshot_dns_routing.prefix`（每行 `前缀 团体字 域名`）
+- 团体字：`[dns].community`（默认 `65535:65535`）
+- 下一跳：`[dns].nexthop_ipv4` / `[dns].nexthop_ipv6`，未配置时使用 `[gobgp] nexthop_ipv4/ipv6`
+- 修改团体字或下一跳后，下一轮同步会自动撤销旧 DNS 路由并按新配置重新下发
+- 快照：`snapshot/snapshot_dns_routing.prefix`（每行 `前缀 团体字 域名 last_seen 下一跳`）
 - 地址族跟随 `[global].ip_version`
 
 AS、邻居、AFI/SAFI、认证、策略等全部写在 `gobgpd.conf`（GoBGP 原生 TOML；`.yaml` / `.json` / `.hcl` 会按扩展名传给 `gobgpd -t`）。本程序启动 `gobgpd -f <gobgpd.conf> --api-hosts=<sync 中的 API 地址>`，不再通过 gRPC 下发 BGP 会话配置。
@@ -129,7 +139,7 @@ CN = "198.19.0.254"
 
 下一跳匹配优先级为：国家简写覆盖、默认下一跳。团体字格式为 `community_asn:ISO3166数字码`。快照文件存在且仍在周期内时，程序会查询 GoBGP Global RIB，只追加快照中存在但 GoBGP 中缺失的路由。
 
-`[global].mode = "dns"` 时无需配置 `[geo]`、`country_code`、`community_asn`、`sync_time` 等 GEO 专属字段；DNS 路由使用固定团体字 `65535:65535` 和 `[gobgp]` 中的默认下一跳。
+`[global].mode = "dns"` 时无需配置 `[geo]`、`country_code`、`community_asn`、`sync_time` 等 GEO 专属字段；DNS 路由默认使用团体字 `65535:65535` 和 `[gobgp]` 中的默认下一跳，也可以通过 `[dns].community` / `[dns].nexthop_ipv4` / `[dns].nexthop_ipv6` 单独覆盖。
 ---
 
 ## 安装为系统服务

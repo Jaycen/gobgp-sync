@@ -169,4 +169,22 @@ pub struct CliArgs {
         help = "Upstream DNS servers, comma-separated (default: 223.5.5.5,119.29.29.29)"
     )]
     pub dns_servers: Option<String>,
+
+    #[arg(
+        long = "dns-community",
+        help = "Community for DNS routes (default: 65535:65535)"
+    )]
+    pub dns_community: Option<String>,
+
+    #[arg(
+        long = "dns-nexthop-ipv4",
+        help = "IPv4 next hop for DNS routes (default: [gobgp] nexthop_ipv4)"
+    )]
+    pub dns_nexthop_ipv4: Option<String>,
+
+    #[arg(
+        long = "dns-nexthop-ipv6",
+        help = "IPv6 next hop for DNS routes (default: [gobgp] nexthop_ipv6)"
+    )]
+    pub dns_nexthop_ipv6: Option<String>,
 }

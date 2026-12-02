@@ -13,7 +13,6 @@ use hickory_resolver::TokioResolver;
 use crate::config::{IpVersion, Settings};
 use crate::models::geo::PrefixExtractor;
 
-pub const DNS_COMMUNITY: &str = "65535:65535";
 const LAST_SEEN_FMT: &str = "%Y-%m-%dT%H:%M:%S";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -155,7 +154,13 @@ impl DnsManager {
     }
 
     /// 每行: `前缀 团体字 域名 last_seen`，按前缀排序
-    pub fn save_snapshot(snapshot: &DnsSnapshot, path: &str) -> anyhow::Result<()> {
+    pub fn save_snapshot(
+        snapshot: &DnsSnapshot,
+        path: &str,
+        community: &str,
+        next_hop_ipv4: &str,
+        next_hop_ipv6: &str,
+    ) -> anyhow::Result<()> {
         if let Some(parent) = Path::new(path).parent() {
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)?;
@@ -173,12 +178,18 @@ impl DnsManager {
         let content = lines
             .into_iter()
             .map(|(prefix, domain, seen)| {
+                let next_hop = if prefix.contains(':') {
+                    next_hop_ipv6
+                } else {
+                    next_hop_ipv4
+                };
                 format!(
-                    "{} {} {} {}",
+                    "{} {} {} {} {}",
                     prefix,
-                    DNS_COMMUNITY,
+                    community,
                     domain,
-                    seen.format(LAST_SEEN_FMT)
+                    seen.format(LAST_SEEN_FMT),
+                    next_hop
                 )
             })
             .collect::<Vec<_>>()
@@ -197,24 +208,53 @@ impl DnsManager {
         out
     }
 
+    /// 读取快照中记录的团体字（兼容旧快照）。
+    pub fn snapshot_community(path: &str) -> Option<String> {
+        let content = fs::read_to_string(path).ok()?;
+        content.lines().find_map(|line| {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            line.split_whitespace().nth(1).map(str::to_string)
+        })
+    }
+
+    /// 读取快照中记录的某个地址族的下一跳（兼容无该字段的旧快照）。
+    pub fn snapshot_next_hop(path: &str, is_ipv6: bool) -> Option<String> {
+        let content = fs::read_to_string(path).ok()?;
+        content.lines().find_map(|line| {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            let prefix = *parts.first()?;
+            if prefix.contains(':') != is_ipv6 {
+                return None;
+            }
+            parts.get(4).map(|v| v.to_string())
+        })
+    }
+
     /// Flatten to prefix → community map for BGP ops / RIB reconcile.
-    pub fn flatten_entries(snapshot: &DnsSnapshot) -> HashMap<String, String> {
+    pub fn flatten_entries(snapshot: &DnsSnapshot, community: &str) -> HashMap<String, String> {
         Self::flatten(snapshot)
             .into_iter()
-            .map(|prefix| (prefix, DNS_COMMUNITY.to_string()))
+            .map(|prefix| (prefix, community.to_string()))
             .collect()
     }
 
-    pub fn diff(old: &DnsSnapshot, new: &DnsSnapshot) -> DnsDiff {
+    pub fn diff(old: &DnsSnapshot, new: &DnsSnapshot, community: &str) -> DnsDiff {
         let old_set = Self::flatten(old);
         let new_set = Self::flatten(new);
         let mut to_add = HashMap::new();
         let mut to_del = HashMap::new();
         for prefix in new_set.difference(&old_set) {
-            to_add.insert(prefix.clone(), DNS_COMMUNITY.to_string());
+            to_add.insert(prefix.clone(), community.to_string());
         }
         for prefix in old_set.difference(&new_set) {
-            to_del.insert(prefix.clone(), DNS_COMMUNITY.to_string());
+            to_del.insert(prefix.clone(), community.to_string());
         }
         DnsDiff { to_add, to_del }
     }
@@ -408,5 +448,57 @@ fn merge_family(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Local;
+
+    #[test]
+    fn snapshot_roundtrip_keeps_community_and_next_hop() {
+        let path = std::env::temp_dir().join(format!(
+            "gobgp-sync-dns-snapshot-test-{}.prefix",
+            std::process::id()
+        ));
+        let mut snapshot = DnsSnapshot::new();
+        let mut records = DomainRecords::default();
+        records
+            .ipv4
+            .insert("203.0.113.10/32".to_string(), Local::now());
+        records
+            .ipv6
+            .insert("2001:db8::10/128".to_string(), Local::now());
+        snapshot.insert("example.com".to_string(), records);
+
+        DnsManager::save_snapshot(
+            &snapshot,
+            path.to_str().unwrap(),
+            "65000:65000",
+            "198.51.100.1",
+            "2001:db8::1",
+        )
+        .unwrap();
+
+        assert_eq!(
+            DnsManager::snapshot_community(path.to_str().unwrap()).as_deref(),
+            Some("65000:65000")
+        );
+        assert_eq!(
+            DnsManager::snapshot_next_hop(path.to_str().unwrap(), false).as_deref(),
+            Some("198.51.100.1")
+        );
+        assert_eq!(
+            DnsManager::snapshot_next_hop(path.to_str().unwrap(), true).as_deref(),
+            Some("2001:db8::1")
+        );
+
+        let loaded = DnsManager::load_snapshot(path.to_str().unwrap());
+        let rec = loaded.get("example.com").unwrap();
+        assert!(rec.ipv4.contains_key("203.0.113.10/32"));
+        assert!(rec.ipv6.contains_key("2001:db8::10/128"));
+
+        let _ = std::fs::remove_file(path);
     }
 }

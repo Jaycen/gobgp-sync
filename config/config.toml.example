@@ -66,3 +66,10 @@
     # grace = "6h"                               # 解析不到的旧地址保留多久再撤；支持 30m / 6h / 1d
     # servers = "223.5.5.5,119.29.29.29"         # 默认阿里/DNSPod；也可用数组
     # servers = ["223.5.5.5", "119.29.29.29"]
+
+    # DNS 路由独立团体字（默认: 65535:65535）
+    # community = "65535:65535"
+
+    # DNS 路由独立下一跳；未配置时回退到 [gobgp] nexthop_ipv4 / nexthop_ipv6
+    # nexthop_ipv4 = "198.19.0.254"
+    # nexthop_ipv6 = "2001:db8::fe"

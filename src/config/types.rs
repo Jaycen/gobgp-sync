@@ -72,6 +72,12 @@ pub struct DnsConfig {
     pub grace: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_string_list")]
     pub servers: Option<String>,
+    /// DNS 路由团体字，默认 65535:65535
+    pub community: Option<String>,
+    /// DNS 路由独立 IPv4 下一跳；未配置时使用 [gobgp] nexthop_ipv4
+    pub nexthop_ipv4: Option<String>,
+    /// DNS 路由独立 IPv6 下一跳；未配置时使用 [gobgp] nexthop_ipv6
+    pub nexthop_ipv6: Option<String>,
 }
 
 // 运行时配置
@@ -102,6 +108,11 @@ pub struct Settings {
     pub dns_grace_secs: u64,
     /// Upstream recursive DNS for A/AAAA (default: 223.5.5.5,119.29.29.29)
     pub dns_servers: Vec<String>,
+    /// DNS 路由团体字（None 时使用默认 65535:65535）
+    pub dns_community: Option<String>,
+    /// DNS 路由独立下一跳（None 时回退到 gobgp_nexthop_*）
+    pub dns_nexthop_ipv4: Option<String>,
+    pub dns_nexthop_ipv6: Option<String>,
     pub snapshot_dns_file: String,
     pub geo_urls: HashMap<String, String>,
     pub sync_mode: SyncMode,

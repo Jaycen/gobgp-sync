@@ -54,6 +54,27 @@ impl DnsScheduler {
             return;
         };
 
+        let community = self.settings.dns_community();
+        let next_hop_ipv4 = self.settings.dns_nexthop(false);
+        let next_hop_ipv6 = self.settings.dns_nexthop(true);
+        let old_community = DnsManager::snapshot_community(&self.settings.snapshot_dns_file);
+        let old_next_hop_ipv4 =
+            DnsManager::snapshot_next_hop(&self.settings.snapshot_dns_file, false);
+        let old_next_hop_ipv6 =
+            DnsManager::snapshot_next_hop(&self.settings.snapshot_dns_file, true);
+        let community_changed = old_community
+            .as_deref()
+            .map(|c| c != community)
+            .unwrap_or(false);
+        let nexthop_changed = old_next_hop_ipv4
+            .as_deref()
+            .map(|v| v != next_hop_ipv4)
+            .unwrap_or(false)
+            || old_next_hop_ipv6
+                .as_deref()
+                .map(|v| v != next_hop_ipv6)
+                .unwrap_or(false);
+
         let old = DnsManager::load_snapshot(&self.settings.snapshot_dns_file);
         let new = if domains.is_empty() {
             log::info!("dns: domains file empty, withdrawing previous DNS routes");
@@ -64,7 +85,35 @@ impl DnsScheduler {
             DnsManager::apply_grace(&old, &lookups, &domains, self.settings.dns_grace_secs)
         };
 
-        let DnsDiff { to_add, to_del } = DnsManager::diff(&old, &new);
+        let re_advertise = community_changed || nexthop_changed;
+        let diff = if re_advertise {
+            if community_changed {
+                log::warn!(
+                    "dns: community changed {} -> {}, re-advertising DNS routes",
+                    old_community.as_deref().unwrap_or("-"),
+                    community
+                );
+            }
+            if nexthop_changed {
+                log::warn!(
+                    "dns: next hop changed (ipv4 {} -> {}, ipv6 {} -> {}), re-advertising DNS routes",
+                    old_next_hop_ipv4.as_deref().unwrap_or("-"),
+                    next_hop_ipv4,
+                    old_next_hop_ipv6.as_deref().unwrap_or("-"),
+                    next_hop_ipv6
+                );
+            }
+            DnsDiff {
+                to_add: DnsManager::flatten_entries(&new, &community),
+                to_del: DnsManager::flatten_entries(
+                    &old,
+                    old_community.as_deref().unwrap_or(&community),
+                ),
+            }
+        } else {
+            DnsManager::diff(&old, &new, &community)
+        };
+        let DnsDiff { to_add, to_del } = diff;
         let mut fail_total = 0u32;
 
         if !to_add.is_empty() || !to_del.is_empty() {
@@ -89,11 +138,17 @@ impl DnsScheduler {
         // Like country Restore: even if snapshot diff is empty (e.g. gobgpd restarted),
         // re-inject desired prefixes missing from Global RIB.
         if fail_total == 0 {
-            fail_total += self.reconcile_rib(&new).await;
+            fail_total += self.reconcile_rib(&new, &community).await;
         }
 
         if fail_total == 0 {
-            if let Err(e) = DnsManager::save_snapshot(&new, &self.settings.snapshot_dns_file) {
+            if let Err(e) = DnsManager::save_snapshot(
+                &new,
+                &self.settings.snapshot_dns_file,
+                &community,
+                &next_hop_ipv4,
+                &next_hop_ipv6,
+            ) {
                 log::warn!("dns: failed to save snapshot: {}", e);
             }
         } else {
@@ -101,8 +156,8 @@ impl DnsScheduler {
         }
     }
 
-    async fn reconcile_rib(&self, desired: &DnsSnapshot) -> u32 {
-        let desired_entries = DnsManager::flatten_entries(desired);
+    async fn reconcile_rib(&self, desired: &DnsSnapshot, community: &str) -> u32 {
+        let desired_entries = DnsManager::flatten_entries(desired, community);
         if desired_entries.is_empty() {
             return 0;
         }

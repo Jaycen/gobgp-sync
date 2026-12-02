@@ -25,7 +25,7 @@ pub struct RouteEntry {
 pub struct CommandExecutor;
 
 impl CommandExecutor {
-    // 并发添加路由，下一跳按团体字国家码匹配
+    // 并发添加路由，下一跳按来源 tag / 团体字国家码匹配
     pub async fn add_routes(
         entries: &[RouteEntry],
         settings: &Settings,
@@ -57,7 +57,7 @@ impl CommandExecutor {
             };
             let p = entry.prefix.clone();
             let c = entry.community.clone();
-            let next_hop = settings.next_hop_for_community(&c, p.contains(':'));
+            let next_hop = settings.next_hop_for_tag(tag, &c, p.contains(':'));
             let mut route_client = client.clone();
             let t = tag.to_string();
 
@@ -123,7 +123,7 @@ impl CommandExecutor {
             };
             let p = entry.prefix.clone();
             let c = entry.community.clone();
-            let next_hop = settings.next_hop_for_community(&c, p.contains(':'));
+            let next_hop = settings.next_hop_for_tag(tag, &c, p.contains(':'));
             let mut route_client = client.clone();
             let t = tag.to_string();
 

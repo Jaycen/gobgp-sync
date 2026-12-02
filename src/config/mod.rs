@@ -37,6 +37,9 @@ impl Settings {
             dns_grace: "6h".to_string(),
             dns_grace_secs: 6 * 3600,
             dns_servers: Self::default_dns_servers(),
+            dns_community: None,
+            dns_nexthop_ipv4: None,
+            dns_nexthop_ipv6: None,
             snapshot_ipv4_file: String::new(),
             snapshot_ipv6_file: String::new(),
             snapshot_dns_file: String::new(),
@@ -128,6 +131,15 @@ impl Settings {
                 if let Some(v) = Self::nonempty(d.servers) {
                     config.dns_servers = Self::parse_dns_servers(&v);
                 }
+                if let Some(v) = Self::nonempty(d.community) {
+                    config.dns_community = Some(v);
+                }
+                if let Some(v) = Self::nonempty(d.nexthop_ipv4) {
+                    config.dns_nexthop_ipv4 = Some(v);
+                }
+                if let Some(v) = Self::nonempty(d.nexthop_ipv6) {
+                    config.dns_nexthop_ipv6 = Some(v);
+                }
             }
         } else if args.config.is_some() {
             log::warn!("config file not found: {}", config_path.display());
@@ -206,6 +218,15 @@ impl Settings {
         if let Some(v) = Self::nonempty_str(args.dns_servers.as_deref()) {
             config.dns_servers = Self::parse_dns_servers(&v);
         }
+        if let Some(v) = Self::nonempty_str(args.dns_community.as_deref()) {
+            config.dns_community = Some(v);
+        }
+        if let Some(v) = Self::nonempty_str(args.dns_nexthop_ipv4.as_deref()) {
+            config.dns_nexthop_ipv4 = Some(v);
+        }
+        if let Some(v) = Self::nonempty_str(args.dns_nexthop_ipv6.as_deref()) {
+            config.dns_nexthop_ipv6 = Some(v);
+        }
 
         config.validate_country_code();
         config.sync_schedule = SyncSchedule::parse(&config.sync_time);
@@ -216,6 +237,7 @@ impl Settings {
             config.dns_servers = Self::default_dns_servers();
         }
         config.validate_community_asn();
+        config.validate_dns_community();
         config.validate_next_hops();
         config.validate_gobgpd_config()?;
 
@@ -368,6 +390,26 @@ impl Settings {
         }
     }
 
+    fn validate_dns_community(&mut self) {
+        let Some(community) = self.dns_community.clone() else {
+            return;
+        };
+        let trimmed = community.trim();
+        let valid = trimmed
+            .split_once(':')
+            .map(|(asn, value)| asn.parse::<u16>().is_ok() && value.parse::<u16>().is_ok())
+            .unwrap_or(false);
+        if valid {
+            self.dns_community = Some(trimmed.to_string());
+        } else {
+            log::warn!(
+                "invalid dns community: {}, using default 65535:65535",
+                community
+            );
+            self.dns_community = None;
+        }
+    }
+
     fn validate_country_code(&mut self) {
         let countries = CountryCodeMap::default();
         let mut valid = Vec::new();
@@ -458,6 +500,34 @@ impl Settings {
         }
     }
 
+    /// DNS 路由使用的团体字；未配置时使用默认值。
+    pub fn dns_community(&self) -> String {
+        self.dns_community
+            .clone()
+            .unwrap_or_else(|| "65535:65535".to_string())
+    }
+
+    /// DNS 路由使用的下一跳；未配置时回退到全局 nexthop。
+    pub fn dns_nexthop(&self, is_ipv6: bool) -> String {
+        if is_ipv6 {
+            self.dns_nexthop_ipv6
+                .clone()
+                .unwrap_or_else(|| self.gobgp_nexthop_ipv6.clone())
+        } else {
+            self.dns_nexthop_ipv4
+                .clone()
+                .unwrap_or_else(|| self.gobgp_nexthop_ipv4.clone())
+        }
+    }
+
+    /// 按路由来源选择下一跳；DNS 使用独立配置，其余沿用团体字国家码映射。
+    pub fn next_hop_for_tag(&self, tag: &str, community: &str, is_ipv6: bool) -> String {
+        if tag.eq_ignore_ascii_case("dns") {
+            return self.dns_nexthop(is_ipv6);
+        }
+        self.next_hop_for_community(community, is_ipv6)
+    }
+
     /// 团体字：`community_asn`:`ISO3166-1 numeric`；无数字码时回落 `{ASN}:{ASN}`
     pub fn community_for_country(&self, country: &str) -> Option<String> {
         Some(
@@ -507,6 +577,29 @@ impl Settings {
 
         Self::validate_community_next_hops(&mut self.community_nexthop_ipv4, false);
         Self::validate_community_next_hops(&mut self.community_nexthop_ipv6, true);
+
+        if let Some(v) = self.dns_nexthop_ipv4.clone() {
+            if matches!(v.parse::<IpAddr>(), Ok(IpAddr::V4(_))) {
+                self.dns_nexthop_ipv4 = Some(v);
+            } else {
+                log::warn!(
+                    "invalid dns ipv4 next hop: {}, falling back to gobgp nexthop",
+                    v
+                );
+                self.dns_nexthop_ipv4 = None;
+            }
+        }
+        if let Some(v) = self.dns_nexthop_ipv6.clone() {
+            if matches!(v.parse::<IpAddr>(), Ok(IpAddr::V6(_))) {
+                self.dns_nexthop_ipv6 = Some(v);
+            } else {
+                log::warn!(
+                    "invalid dns ipv6 next hop: {}, falling back to gobgp nexthop",
+                    v
+                );
+                self.dns_nexthop_ipv6 = None;
+            }
+        }
     }
 
     fn convert_country_next_hop_map(
@@ -616,6 +709,9 @@ mod tests {
             dns_interval: None,
             dns_grace: None,
             dns_servers: None,
+            dns_community: None,
+            dns_nexthop_ipv4: None,
+            dns_nexthop_ipv6: None,
         }
     }
 
@@ -664,6 +760,53 @@ mod tests {
         assert!(settings.sync_mode.runs_geo());
         assert!(settings.sync_mode.runs_dns());
         assert!(!settings.geo_urls.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dns_community_and_nexthop_overrides() {
+        let dir = std::env::temp_dir().join(format!(
+            "gobgp-sync-dns-override-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.toml");
+        std::fs::write(
+            &config_path,
+            "[gobgp]\nnexthop_ipv4 = \"192.0.2.10\"\nnexthop_ipv6 = \"2001:db8::10\"\n\
+             [dns]\ncommunity = \"65000:65000\"\nnexthop_ipv4 = \"198.51.100.1\"\nnexthop_ipv6 = \"2001:db8::1\"\n",
+        )
+        .unwrap();
+
+        let settings = Settings::from_args(args(config_path.to_str().unwrap(), None)).unwrap();
+        assert_eq!(settings.dns_community(), "65000:65000");
+        assert_eq!(settings.dns_nexthop(false), "198.51.100.1");
+        assert_eq!(settings.dns_nexthop(true), "2001:db8::1");
+        assert_eq!(
+            settings.next_hop_for_tag("dns", "65000:65000", false),
+            "198.51.100.1"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dns_defaults_fall_back_to_global_values() {
+        let dir = std::env::temp_dir().join(format!(
+            "gobgp-sync-dns-default-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_path = dir.join("config.toml");
+        std::fs::write(
+            &config_path,
+            "[gobgp]\nnexthop_ipv4 = \"192.0.2.10\"\nnexthop_ipv6 = \"2001:db8::10\"\n[dns]\n",
+        )
+        .unwrap();
+
+        let settings = Settings::from_args(args(config_path.to_str().unwrap(), None)).unwrap();
+        assert_eq!(settings.dns_community(), "65535:65535");
+        assert_eq!(settings.dns_nexthop(false), "192.0.2.10");
+        assert_eq!(settings.dns_nexthop(true), "2001:db8::10");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
